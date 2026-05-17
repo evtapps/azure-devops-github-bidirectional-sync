@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 
 # ─── Builder: install Python deps into a relocatable prefix ──────────────────
-FROM python:3.12-slim AS builder
+FROM python:3.14-slim AS builder
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -16,7 +16,7 @@ COPY src ./src
 RUN pip install --prefix=/install .
 
 # ─── Runtime: slim image with git + non-root user ────────────────────────────
-FROM python:3.12-slim AS runtime
+FROM python:3.14-slim AS runtime
 
 # OCI labels — link the image back to the source repo (used by GHCR sidebar).
 # `docker.yml` overrides title/description via metadata-action at push time
