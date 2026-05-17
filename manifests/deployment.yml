@@ -1,0 +1,249 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# Example Kubernetes Deployment for ado-gh-sync — adapt to your cluster.
+#
+# Placeholders in `[__double-bracket__]` form are intended to be substituted
+# by your CI pipeline (the example Azure DevOps pipeline does this via the
+# shared deploy template). For ad-hoc apply, replace each placeholder by
+# hand or run the file through `envsubst` / `kustomize edit set image`.
+#
+# HARD INVARIANT: replicas: 1. `ReconcileWorker` has no leader election;
+# two pods running simultaneously cause duplicate transcript comments and
+# git mirror races. Do not raise the replica count without first
+# implementing leader election in code.
+# ─────────────────────────────────────────────────────────────────────────────
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: [__app.name__]
+  labels:
+    app: [__app.name__]
+spec:
+  # Single replica is a hard invariant: ReconcileWorker has no leader
+  # election (docs/11-devops-rollout-runbook.md §0, docs/09 §11). Two pods
+  # running simultaneously cause duplicate transcript comments and mirror
+  # races. Do NOT raise this.
+  replicas: 1
+  strategy:
+    # Recreate (vs. RollingUpdate) guarantees the old pod is fully stopped
+    # before the new one starts, so the invariant above holds during rollout.
+    type: Recreate
+  selector:
+    matchLabels:
+      app: [__app.name__]
+  template:
+    metadata:
+      labels:
+        app: [__app.name__]
+    spec:
+      imagePullSecrets:
+        # Replace with your registry pull secret. Omit this block if your
+        # cluster pulls from a registry that does not require credentials
+        # (e.g. ghcr.io public images, or a workload identity setup).
+        - name: <your-pull-secret>
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        # fsGroup gives the non-root user write access to the mirrors
+        # volume. Without it the volume is root-owned and mirror creation
+        # fails.
+        fsGroup: 10001
+      volumes:
+        # emptyDir is used here for portability of the example: the mirror
+        # is fully derived state — gitmirror.ensure_repo
+        # (gitmirror.py:28-33) re-inits an empty bare repo on miss, and the
+        # next reconcile sweep refetches both remotes. The database holds
+        # the source of truth (RepoPair / *Map / RefState / Delivery /
+        # EchoOperation), so identity and idempotency survive pod restarts.
+        # Cost: every restart re-clones each repo pair once before steady
+        # state. For a persistent volume, swap this to `persistentVolumeClaim`
+        # using `manifests/pvc.yml` (apply that PVC once, separately).
+        - name: mirrors
+          emptyDir:
+            sizeLimit: 20Gi
+      initContainers:
+        # Creates/updates the schema and ensures MIRROR_ROOT exists.
+        # Idempotent: SyncEngine.init_db() → Base.metadata.create_all.
+        # The init container constructs the full Settings object at import
+        # time, so it needs the SAME env set as the main container — any
+        # missing/invalid field crashes init before the schema is touched.
+        - name: init-db
+          image: <your-registry>/[__imageRepository__]
+          imagePullPolicy: IfNotPresent
+          command: ["python", "-m", "ado_gh_sync", "init-db"]
+          env:
+            # ─── Identity / logging ─────────────────────────────────────
+            - name: APP_NAME
+              value: "ado-gh-sync"
+            - name: LOG_LEVEL
+              value: "[__log.level__]"
+
+            # ─── DB pool sizing ─────────────────────────────────────────
+            # Defaults match src/ado_gh_sync/config.py (10 + 20 = 30 max
+            # connections, 10s checkout timeout, 30 min recycle). Azure
+            # Postgres Flex Server Burstable SKUs allow 100 conns, so we
+            # have headroom. Tune up if reconcile + webhook concurrency
+            # exceeds 30 simultaneous DB ops; tune down on smaller SKUs.
+            - name: DB_POOL_SIZE
+              value: "10"
+            - name: DB_MAX_OVERFLOW
+              value: "20"
+            - name: DB_POOL_TIMEOUT
+              value: "10"
+            - name: DB_POOL_RECYCLE
+              value: "1800"
+
+            # ─── Persistent state ───────────────────────────────────────
+            - name: MIRROR_ROOT
+              value: "/data/mirrors"
+
+            # ─── Public URL this service is reachable at ────────────────
+            - name: PUBLIC_BASE_URL
+              value: "https://[__ingress.host__]"
+
+            # ─── Reconciler cadence (seconds) ───────────────────────────
+            - name: RECONCILE_INTERVAL_SECONDS
+              value: "[__reconcile.interval__]"
+
+            # CRITICAL: CSV, NOT JSON. The field is annotated with NoDecode
+            # in src/ado_gh_sync/config.py:26-28 and parsed by
+            # _split_patterns at :52-61. A JSON array crashes the container
+            # at import time with a bare stderr traceback (docs/09 §1.6).
+            - name: PROTECTED_BRANCH_PATTERNS
+              value: "main,master,release/*,hotfix/*"
+
+            # ─── Per-pair default policy flags ──────────────────────────
+            # (runtime overrides on RepoPair still win over these)
+            - name: ALLOW_GITHUB_FEATURE_BRANCH_PUSHES
+              value: "true"
+            - name: ALLOW_GITHUB_PR_CREATION
+              value: "true"
+            - name: ALLOW_GITHUB_CLOSE_TO_ADO
+              value: "false"
+            - name: ALLOW_GITHUB_MERGE_TO_ADO
+              value: "false"
+            - name: SYNC_COMMIT_STATUSES
+              value: "true"
+            - name: SYNC_PR_STATUSES
+              value: "true"
+
+            # ─── GitHub endpoints ───────────────────────────────────────
+            - name: GITHUB_API_URL
+              value: "https://api.github.com"
+            - name: GITHUB_GIT_BASE_URL
+              value: "https://github.com"
+            - name: GITHUB_API_VERSION
+              value: "2022-11-28"
+            # Recommended: the GitHub App's bot login, used as a backup
+            # loop-prevention signal (sync_engine.py:1058, 1203).
+            - name: GITHUB_BOT_LOGIN
+              value: "[__github.bot.login__]"
+
+            # ─── Azure DevOps endpoint ──────────────────────────────────
+            - name: AZDO_API_BASE_URL
+              value: "https://dev.azure.com"
+          envFrom:
+            # Secrets come from the manually-provisioned Secret. See
+            # manifests/secret.example.yml for the required key set.
+            - secretRef:
+                name: ado-gh-sync-secrets
+          volumeMounts:
+            - name: mirrors
+              mountPath: /data/mirrors
+      containers:
+        - name: [__app.name__]
+          image: <your-registry>/[__imageRepository__]
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8000
+          # NOTE: keep this env block identical to the init-db container
+          # above. The init container constructs the same Settings object,
+          # so drift here would cause init to succeed and main to fail
+          # (or vice-versa). If adding a new non-secret variable, add it
+          # in BOTH places.
+          env:
+            - name: APP_NAME
+              value: "ado-gh-sync"
+            - name: LOG_LEVEL
+              value: "[__log.level__]"
+            # Pool sizing — keep in sync with the init-db block above.
+            - name: DB_POOL_SIZE
+              value: "10"
+            - name: DB_MAX_OVERFLOW
+              value: "20"
+            - name: DB_POOL_TIMEOUT
+              value: "10"
+            - name: DB_POOL_RECYCLE
+              value: "1800"
+            - name: MIRROR_ROOT
+              value: "/data/mirrors"
+            - name: PUBLIC_BASE_URL
+              value: "https://[__ingress.host__]"
+            - name: RECONCILE_INTERVAL_SECONDS
+              value: "[__reconcile.interval__]"
+            - name: PROTECTED_BRANCH_PATTERNS
+              value: "main,master,release/*,hotfix/*"
+            - name: ALLOW_GITHUB_FEATURE_BRANCH_PUSHES
+              value: "true"
+            - name: ALLOW_GITHUB_PR_CREATION
+              value: "true"
+            - name: ALLOW_GITHUB_CLOSE_TO_ADO
+              value: "false"
+            - name: ALLOW_GITHUB_MERGE_TO_ADO
+              value: "false"
+            - name: SYNC_COMMIT_STATUSES
+              value: "true"
+            - name: SYNC_PR_STATUSES
+              value: "true"
+            - name: GITHUB_API_URL
+              value: "https://api.github.com"
+            - name: GITHUB_GIT_BASE_URL
+              value: "https://github.com"
+            - name: GITHUB_API_VERSION
+              value: "2022-11-28"
+            - name: GITHUB_BOT_LOGIN
+              value: "[__github.bot.login__]"
+            - name: AZDO_API_BASE_URL
+              value: "https://dev.azure.com"
+          envFrom:
+            - secretRef:
+                name: ado-gh-sync-secrets
+          volumeMounts:
+            - name: mirrors
+              mountPath: /data/mirrors
+          resources:
+            requests:
+              cpu: [__requests.cpu__]
+              memory: [__requests.memory__]
+              # Matches the emptyDir sizeLimit above. Required so the
+              # scheduler picks a node with enough ephemeral storage for
+              # all mirrors. Drop this when switching back to PVC.
+              ephemeral-storage: 20Gi
+            limits:
+              cpu: [__limits.cpu__]
+              memory: [__limits.memory__]
+              ephemeral-storage: 20Gi
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+            failureThreshold: 24          # allow up to 2 min for first boot
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 15
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+      # ReconcileWorker.stop() can block up to max(5, RECONCILE_INTERVAL_SECONDS)
+      # to finish a mid-sweep reconcile (src/ado_gh_sync/main.py:34-36).
+      terminationGracePeriodSeconds: 180

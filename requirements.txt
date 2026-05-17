@@ -1,0 +1,15 @@
+# Production dependencies — kept in sync with the [project].dependencies
+# array in pyproject.toml. This file exists for the Dockerfile's faster
+# build path (`pip install -r requirements.txt` doesn't need pyproject
+# parsing) and for environments that prefer a flat dep list.
+#
+# If you bump a dep, bump it here AND in pyproject.toml.
+
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+requests>=2.32.0
+SQLAlchemy>=2.0.35
+pydantic>=2.9.0
+pydantic-settings>=2.6.0
+PyJWT[crypto]>=2.10.0
+psycopg[binary]>=3.2.0

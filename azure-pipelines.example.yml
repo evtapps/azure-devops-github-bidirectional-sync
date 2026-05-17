@@ -1,0 +1,340 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# EXAMPLE Azure DevOps pipeline — REFERENCE ONLY, NOT THE SUPPORTED CI.
+#
+# A complete, self-contained pipeline that lints, audits, builds, scans,
+# tests, and rolls out `ado-gh-sync` to Kubernetes. It uses only Azure
+# DevOps' built-in tasks (`Docker@2`, `KubernetesManifest@1`,
+# `Kubernetes@1`, `UsePythonVersion@0`, `PublishTestResults@2`,
+# `PublishCodeCoverageResults@2`) and requires no external template
+# repositories — everything it needs lives in this single file plus
+# `manifests/` and `Dockerfile` in the source tree.
+#
+# Treat this file as a worked example of one valid deployment SHAPE.
+# Fork it and adapt the placeholders to your tenant before importing:
+#
+#   <your-acr-service-connection>  ADO service connection to your container registry
+#   <your-aks-service-connection>  ADO service connection to your AKS cluster
+#   <your-registry>                Container registry hostname (e.g. myacr.azurecr.io)
+#   <your-namespace>               Kubernetes namespace for the deployment
+#   <your-pull-secret>             Name of the image-pull secret in-cluster
+#   <your-variable-group>          ADO variable group; required keys are listed in
+#                                   docs/13-azure-devops-pipeline-example.md §3
+#
+# The SUPPORTED public CI for this project lives under `.github/workflows/`
+# (lint, test matrix, CodeQL, pip-audit, Docker GHCR build, PyPI publish).
+# This Azure DevOps pipeline exists for adopters who run their build /
+# deploy tooling on ADO and prefer it over GitHub Actions for their own
+# self-hosted deployments. Mix and match freely.
+# ─────────────────────────────────────────────────────────────────────────────
+
+# Reference: https://learn.microsoft.com/azure/devops/pipelines/languages/docker
+# Reference: https://learn.microsoft.com/azure/devops/pipelines/process/environments-kubernetes
+
+name: ado-gh-sync-$(Date:yyyyMMdd)$(Rev:.r)
+
+trigger:
+  branches:
+    include:
+      - main
+  paths:
+    # Doc-only / governance-only changes do not need a rebuild + redeploy.
+    exclude:
+      - "**/*.md"
+      - "docs/**"
+      - ".github/**"
+      - "CHANGELOG.md"
+      - "LICENSE"
+
+pr:
+  autoCancel: true
+  branches:
+    include:
+      - main
+
+variables:
+  # ── Variable group ────────────────────────────────────────────────────────
+  # Holds tunable, non-secret values that vary per environment (resource
+  # sizing, cadence, hostname, image tag policy). Create the group in
+  # Project Settings → Library → Variable groups. The required keys are
+  # documented in docs/13-azure-devops-pipeline-example.md §3.
+  - group: <your-variable-group>
+
+  # ── Image / container registry ────────────────────────────────────────────
+  - name: containerRegistryServiceConnection
+    value: <your-acr-service-connection>
+  - name: containerRegistry
+    value: <your-registry>
+  - name: imageRepository
+    value: ado-gh-sync
+  - name: dockerfilePath
+    value: $(Build.SourcesDirectory)/Dockerfile
+  - name: tag
+    value: $(Build.BuildId)
+
+  # ── Kubernetes target ─────────────────────────────────────────────────────
+  - name: kubernetesServiceConnection
+    value: <your-aks-service-connection>
+  - name: kubernetesNamespace
+    value: <your-namespace>
+  - name: imagePullSecret
+    value: <your-pull-secret>
+
+  # ── Build agent ───────────────────────────────────────────────────────────
+  - name: vmImageName
+    value: ubuntu-latest
+
+stages:
+  # ──────────────────────────── Stage 1: Build ──────────────────────────────
+  - stage: Build
+    displayName: Build & push container image
+    jobs:
+      - job: BuildAndPush
+        displayName: Lint, audit, build, scan, push
+        pool:
+          vmImage: $(vmImageName)
+        steps:
+          - checkout: self
+            displayName: Checkout source
+
+          - task: UsePythonVersion@0
+            displayName: Use Python 3.12
+            inputs:
+              versionSpec: "3.12"
+
+          - script: |
+              python -m pip install --upgrade pip
+              pip install -e ".[dev]"
+            displayName: Install package + dev deps
+
+          - script: |
+              # Same lint contract as `.github/workflows/ci.yml`. `ruff check`
+              # uses GitHub-style annotations even on ADO — they show up in
+              # the build log without affecting the exit code.
+              ruff check . --output-format=github
+              ruff format --check .
+            displayName: Lint (ruff)
+
+          - script: |
+              # OSV-backed supply-chain scan on both the pinned runtime
+              # deps and the resolved pyproject metadata. Mirrors
+              # `.github/workflows/pip-audit.yml` so ADO and GH Actions
+              # surface the same advisories.
+              pip-audit -r requirements.txt --strict --vulnerability-service osv
+              pip-audit --strict --vulnerability-service osv
+            displayName: pip-audit (supply-chain scan)
+
+          - task: Docker@2
+            displayName: Build container image
+            # No `--build-arg` flags: this service has no build-time secrets
+            # (no private PyPI feed, no APM agent install key). Everything
+            # it needs is on public PyPI.
+            inputs:
+              command: build
+              repository: $(imageRepository)
+              dockerfile: $(dockerfilePath)
+              buildContext: $(Build.SourcesDirectory)
+              containerRegistry: $(containerRegistryServiceConnection)
+              tags: |
+                $(tag)
+                latest
+
+          - script: |
+              set -euo pipefail
+              # CVE-scan the locally-built image before pushing. Fail on
+              # HIGH / CRITICAL only; --ignore-unfixed avoids blocking on
+              # findings for which no patched upstream package exists yet.
+              # Pin the Trivy tag in your fork once you've validated it.
+              docker run --rm \
+                -v /var/run/docker.sock:/var/run/docker.sock \
+                aquasec/trivy:latest image \
+                --exit-code 1 \
+                --severity HIGH,CRITICAL \
+                --ignore-unfixed \
+                --no-progress \
+                $(containerRegistry)/$(imageRepository):$(tag)
+            displayName: Trivy image scan (HIGH / CRITICAL)
+
+          - task: Docker@2
+            displayName: Push image to registry
+            # Skip the push on PR validation runs — keep the registry clean
+            # and avoid burning tags on pre-merge builds.
+            condition: and(succeeded(), ne(variables['Build.Reason'], 'PullRequest'))
+            inputs:
+              command: push
+              repository: $(imageRepository)
+              containerRegistry: $(containerRegistryServiceConnection)
+              tags: |
+                $(tag)
+                latest
+
+  # ───────────────────────────── Stage 2: Test ──────────────────────────────
+  - stage: Test
+    displayName: Run regression tests
+    dependsOn: Build
+    condition: succeeded()
+    jobs:
+      - job: PythonMatrix
+        displayName: pytest
+        pool:
+          vmImage: $(vmImageName)
+        # Mirror the Python version matrix in `.github/workflows/ci.yml`.
+        # Cross-version regressions on `datetime`, typing, and stdlib
+        # behaviour all surface here.
+        strategy:
+          matrix:
+            Python311:
+              python.version: "3.11"
+            Python312:
+              python.version: "3.12"
+            Python313:
+              python.version: "3.13"
+        steps:
+          - checkout: self
+
+          - task: UsePythonVersion@0
+            displayName: Use Python $(python.version)
+            inputs:
+              versionSpec: "$(python.version)"
+
+          - script: |
+              python -m pip install --upgrade pip
+              pip install -e ".[dev]"
+            displayName: Install dependencies
+
+          - script: |
+              pytest tests/ -v \
+                --cov=ado_gh_sync \
+                --cov-report=xml \
+                --junitxml=test-results.xml
+            displayName: Run pytest (with coverage)
+
+          - task: PublishTestResults@2
+            displayName: Publish test results
+            condition: succeededOrFailed()
+            inputs:
+              testResultsFormat: JUnit
+              testResultsFiles: test-results.xml
+              testRunTitle: "pytest (Python $(python.version))"
+              failTaskOnFailedTests: true
+
+          - task: PublishCodeCoverageResults@2
+            displayName: Publish coverage (3.12 only)
+            # Run coverage publication on a single matrix leg to avoid
+            # three overlapping reports.
+            condition: and(succeededOrFailed(), eq(variables['python.version'], '3.12'))
+            inputs:
+              summaryFileLocation: $(System.DefaultWorkingDirectory)/coverage.xml
+
+  # ──────────────────────────── Stage 3: Deploy ─────────────────────────────
+  - stage: Deploy
+    displayName: Deploy to Kubernetes
+    dependsOn:
+      - Build
+      - Test
+    # Only deploy from `main`, never from PR validation runs.
+    condition: |
+      and(
+        succeeded(),
+        ne(variables['Build.Reason'], 'PullRequest'),
+        eq(variables['Build.SourceBranch'], 'refs/heads/main')
+      )
+    jobs:
+      - deployment: ApplyManifests
+        displayName: kubectl apply manifests/
+        pool:
+          vmImage: $(vmImageName)
+        # Attach approval checks (manual gate, business-hours window,
+        # ServiceNow integration, etc.) on this Environment in
+        # Project Settings → Environments → ado-gh-sync-production.
+        # The pipeline honours whatever checks are configured there.
+        environment: ado-gh-sync-production
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - checkout: self
+
+                - task: KubernetesManifest@1
+                  displayName: Create / refresh image-pull secret
+                  inputs:
+                    action: createSecret
+                    secretType: dockerRegistry
+                    secretName: $(imagePullSecret)
+                    namespace: $(kubernetesNamespace)
+                    dockerRegistryEndpoint: $(containerRegistryServiceConnection)
+                    kubernetesServiceConnection: $(kubernetesServiceConnection)
+
+                - script: |
+                    set -euo pipefail
+
+                    # manifests/deployment.yml and manifests/service.yml use
+                    # `[__placeholder__]` braces (see the header comment in
+                    # deployment.yml). Resolve them just-in-time so the
+                    # manifests stay declarative and reviewable in the repo.
+                    #
+                    # The variable-group keys consumed below are listed in
+                    # docs/13-azure-devops-pipeline-example.md §3. Missing
+                    # any of them produces a literal `[__var__]` in the
+                    # rendered manifest, which kubectl rejects — failing
+                    # this script early is preferable to a silent half-deploy.
+
+                    full_image="$(containerRegistry)/$(imageRepository):$(tag)"
+
+                    for f in manifests/deployment.yml manifests/service.yml; do
+                      sed -i \
+                        -e "s|\[__app.name__\]|$(app.name)|g" \
+                        -e "s|\[__imageRepository__\]|${full_image}|g" \
+                        -e "s|\[__log.level__\]|$(log.level)|g" \
+                        -e "s|\[__reconcile.interval__\]|$(reconcile.interval)|g" \
+                        -e "s|\[__requests.cpu__\]|$(requests.cpu)|g" \
+                        -e "s|\[__requests.memory__\]|$(requests.memory)|g" \
+                        -e "s|\[__limits.cpu__\]|$(limits.cpu)|g" \
+                        -e "s|\[__limits.memory__\]|$(limits.memory)|g" \
+                        -e "s|\[__ingress.host__\]|$(ingress.host)|g" \
+                        -e "s|\[__github.bot.login__\]|$(github.bot.login)|g" \
+                        -e "s|<your-pull-secret>|$(imagePullSecret)|g" \
+                        -e "s|<your-registry>|$(containerRegistry)|g" \
+                        "$f"
+                    done
+
+                    # Fail loudly if any `[__var__]` survived substitution.
+                    if grep -nE '\[__[^]]+__\]' manifests/deployment.yml manifests/service.yml; then
+                      echo "##vso[task.logissue type=error]Unresolved placeholders remain after substitution. Check the variable group has every key listed in docs/13 §3."
+                      exit 1
+                    fi
+
+                    echo "── Resolved deployment.yml ──────────────────────"
+                    cat manifests/deployment.yml
+                    echo "── Resolved service.yml ─────────────────────────"
+                    cat manifests/service.yml
+                  displayName: Substitute manifest placeholders
+
+                - task: KubernetesManifest@1
+                  displayName: Apply Deployment + Service
+                  inputs:
+                    action: deploy
+                    namespace: $(kubernetesNamespace)
+                    kubernetesServiceConnection: $(kubernetesServiceConnection)
+                    manifests: |
+                      manifests/deployment.yml
+                      manifests/service.yml
+                    imagePullSecrets: $(imagePullSecret)
+                    # Generous timeout because the Recreate strategy on a
+                    # single-replica Deployment (ReconcileWorker has no
+                    # leader election — see docs/10 F-27) forces the old pod
+                    # to fully terminate before the new one starts, and
+                    # terminationGracePeriodSeconds is 180 s.
+                    rolloutStatusTimeout: "240"
+
+                - task: Kubernetes@1
+                  displayName: Verify rollout status
+                  # KubernetesManifest@1 above already polls rollout status,
+                  # but this `kubectl rollout status` call surfaces the
+                  # final state line as an explicit pipeline step so the
+                  # deploy log is unambiguous about which build went live.
+                  inputs:
+                    connectionType: Kubernetes Service Connection
+                    kubernetesServiceEndpoint: $(kubernetesServiceConnection)
+                    namespace: $(kubernetesNamespace)
+                    command: rollout
+                    arguments: status deployment/$(app.name) --timeout=240s

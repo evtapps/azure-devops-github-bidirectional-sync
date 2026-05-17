@@ -1,0 +1,39 @@
+# Python build / cache
+.venv
+__pycache__
+*.pyc
+*.pyo
+*.egg-info
+.pytest_cache
+.ruff_cache
+.mypy_cache
+
+# Local secrets / config
+.env
+.env.*
+!.env.example
+
+# Source control
+.git
+.gitignore
+
+# OS / editor / tooling caches
+.DS_Store
+.vscode
+.idea
+.cursor
+.claude
+
+# Docs and dev-only files
+docs
+tests
+
+# Docker / compose dev artifacts (never shipped inside image)
+docker-compose*.yml
+Dockerfile*
+.dockerignore
+
+# Kubernetes manifests and pipeline files (shipped via repo, not image)
+manifests
+pipeline-templates
+azure-pipelines*.yml

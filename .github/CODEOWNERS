@@ -1,0 +1,24 @@
+# CODEOWNERS for azure-devops-github-bidirectional-sync
+# https://docs.github.com/en/repositories/managing-your-repositories-settings-and-security/customizing-your-repository/about-code-owners
+#
+# Owner: the `maintainers` team under the `evtapps` GitHub organization.
+# If that team does not yet exist, create it under
+# https://github.com/orgs/evtapps/teams and add the responsible
+# maintainers; otherwise GitHub will show a warning on the CODEOWNERS
+# page and skip the review-routing for these rules.
+
+# Default owner — every file unless overridden
+*                                       @evtapps/maintainers
+
+# Critical files explicitly called out
+/src/ado_gh_sync/sync_engine.py         @evtapps/maintainers
+/src/ado_gh_sync/markers.py             @evtapps/maintainers
+/src/ado_gh_sync/clients_github.py      @evtapps/maintainers
+/src/ado_gh_sync/clients_azure.py       @evtapps/maintainers
+/src/ado_gh_sync/gitmirror.py           @evtapps/maintainers
+
+# Governance and CI
+/LICENSE                                @evtapps/maintainers
+/SECURITY.md                            @evtapps/maintainers
+/.github/                               @evtapps/maintainers
+/.github/workflows/                     @evtapps/maintainers

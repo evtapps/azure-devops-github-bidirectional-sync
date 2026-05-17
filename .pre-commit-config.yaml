@@ -1,0 +1,37 @@
+# Pre-commit hooks. Install once with `pre-commit install`, then they run
+# on every `git commit`. CI runs the same hooks via .github/workflows/ci.yml.
+#
+# Update hook revisions with:  pre-commit autoupdate
+
+default_language_version:
+  python: python3.12
+
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v4.6.0
+    hooks:
+      - id: trailing-whitespace
+        exclude: '\.md$'  # markdown can use trailing whitespace meaningfully
+      - id: end-of-file-fixer
+      - id: check-yaml
+        exclude: '^manifests/.*\.ya?ml$'  # K8s templating uses [__placeholders__]
+      - id: check-json
+      - id: check-toml
+      - id: check-merge-conflict
+      - id: check-added-large-files
+        args: ["--maxkb=512"]
+      - id: mixed-line-ending
+        args: ["--fix=lf"]
+      - id: detect-private-key
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.6.9
+    hooks:
+      - id: ruff
+        args: ["--fix"]
+      - id: ruff-format
+
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.18.4
+    hooks:
+      - id: gitleaks

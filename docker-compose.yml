@@ -1,0 +1,44 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# DEVELOPMENT ONLY. This compose file is intended for local development on a
+# single workstation. The Postgres credentials below are trivial on purpose —
+# they make the bring-up frictionless. Never reuse this file (or anything
+# derived from it) in a networked, shared, or production environment.
+#
+# For production, see docs/09-deployment-and-operations.md and the example
+# Kubernetes manifests under manifests/.
+# ─────────────────────────────────────────────────────────────────────────────
+
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: ado_gh_sync
+      POSTGRES_USER: ado_gh_sync
+      # Development-only — NOT a secret. Do not deploy with this value.
+      POSTGRES_PASSWORD: ado_gh_sync
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ado_gh_sync -d ado_gh_sync"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  app:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://ado_gh_sync:ado_gh_sync@db:5432/ado_gh_sync
+      MIRROR_ROOT: /data/mirrors
+    volumes:
+      - mirror_data:/data
+    ports:
+      - "8000:8000"
+
+volumes:
+  postgres_data:
+  mirror_data:

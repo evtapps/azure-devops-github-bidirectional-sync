@@ -1,0 +1,82 @@
+name: DCO
+
+# Verifies every commit in a pull request carries a `Signed-off-by:` trailer.
+# CONTRIBUTING.md requires the Developer Certificate of Origin sign-off
+# (`git commit -s`); this workflow enforces it.
+#
+# The check is intentionally implemented inline — no third-party action —
+# to keep the supply-chain surface minimal.
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dco-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: DCO sign-off
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: github.event_name == 'pull_request'
+    steps:
+      - name: Checkout PR range
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Verify every commit is DCO-signed
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [[ -z "${BASE_SHA:-}" || -z "${HEAD_SHA:-}" ]]; then
+            echo "::error::Could not resolve base/head SHA for this PR."
+            exit 1
+          fi
+
+          # Walk only non-merge commits in the PR range.
+          mapfile -t commits < <(git log --no-merges --format='%H' "${BASE_SHA}..${HEAD_SHA}")
+
+          if [[ ${#commits[@]} -eq 0 ]]; then
+            echo "No non-merge commits in this PR range — nothing to check."
+            exit 0
+          fi
+
+          missing=()
+          for sha in "${commits[@]}"; do
+            body=$(git show --no-patch --format='%B' "$sha")
+            author=$(git show --no-patch --format='%an <%ae>' "$sha")
+
+            # Accept any Signed-off-by trailer (case-insensitive on the key,
+            # since some Git clients lowercase it). The DCO does not require
+            # the signer email to match the commit author — co-author and
+            # delegated sign-offs are allowed — so we only check presence.
+            if ! grep -qiE '^Signed-off-by: .+ <.+@.+>' <<<"$body"; then
+              missing+=("$sha    $author")
+            fi
+          done
+
+          if [[ ${#missing[@]} -gt 0 ]]; then
+            echo "::error title=DCO check failed::The following commits are missing a 'Signed-off-by:' trailer."
+            printf '  %s\n' "${missing[@]}"
+            echo
+            echo "To fix:"
+            echo "  - For a single commit:     git commit --amend --signoff && git push --force-with-lease"
+            echo "  - For multiple commits:    git rebase --signoff ${BASE_SHA} && git push --force-with-lease"
+            echo
+            echo "See CONTRIBUTING.md (DCO sign-off) and https://developercertificate.org/."
+            exit 1
+          fi
+
+          echo "All ${#commits[@]} commit(s) in this PR carry a Signed-off-by trailer."

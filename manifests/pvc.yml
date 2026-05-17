@@ -1,0 +1,27 @@
+# Applied MANUALLY, once, per target namespace — NOT in the CI/CD deploy path.
+# PVCs are stateful infra; keeping them out of the hot deploy path prevents
+# accidental re-binding / data loss across re-runs.
+# See docs/13-azure-devops-pipeline-example.md §5 (First deploy checklist,
+# step 5) for the reference deployment topology.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: ado-gh-sync-mirrors
+spec:
+  # RWO is correct: strategy.type=Recreate in deployment.yml guarantees
+  # only one pod attaches at a time.
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      # Budget ~2-5 GB per active repo pair (docs/11 §1.1). The service
+      # never garbage-collects old mirrors (docs/10 F-28) — monitor
+      # `kubectl exec … -- df -h /data/mirrors` and grow via
+      # `kubectl edit pvc` (Azure Disk CSI supports online expansion;
+      # shrinking is not supported).
+      storage: 20Gi
+  # No storageClassName on purpose: rely on the cluster's default
+  # StorageClass. Hardcoding e.g. `managed-csi` can fail with
+  # "unbound immediate PersistentVolumeClaims" on clusters where that
+  # class isn't installed. Run `kubectl get storageclass` to see the
+  # active default (marked "(default)").

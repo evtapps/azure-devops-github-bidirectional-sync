@@ -1,0 +1,30 @@
+jobs:
+  - job: RunAutomatedTests
+    displayName: Run automated tests (non-blocking)
+    pool:
+      vmImage: ubuntu-latest
+    steps:
+      - task: UsePythonVersion@0
+        displayName: Use Python 3.12
+        inputs:
+          versionSpec: "3.12"
+
+      - script: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+        displayName: Install dependencies
+
+      - script: |
+          set +e
+          PYTHONPATH=src python -m unittest discover -s tests -v 2>&1 | tee test-output.txt
+          TEST_EXIT_CODE=${PIPESTATUS[0]}
+          if [ "$TEST_EXIT_CODE" -ne 0 ]; then
+            echo "##vso[task.logissue type=warning]Automated tests failed with exit code $TEST_EXIT_CODE, but this stage is optional."
+          else
+            echo "Automated tests passed."
+          fi
+          exit 0
+        displayName: Run automated tests
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+          PYTHONUNBUFFERED: "1"

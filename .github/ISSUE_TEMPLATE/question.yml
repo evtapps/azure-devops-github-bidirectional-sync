@@ -1,0 +1,38 @@
+name: Question
+description: Ask a question about ado-gh-sync. (For longer or open-ended discussion, use Discussions instead.)
+title: "[question]: "
+labels: ["question", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For most questions, GitHub
+        [Discussions](https://github.com/evtapps/azure-devops-github-bidirectional-sync/discussions)
+        is a better venue than Issues — answers stay easier to find and
+        the conversation can branch. Use Issues only for short, concrete
+        questions tied to a specific behavior.
+
+        Please skim [`docs/README.md`](../../docs/README.md) first; it
+        indexes 13 numbered design and operations documents.
+
+  - type: textarea
+    id: question
+    attributes:
+      label: Question
+      description: What are you trying to do, and what's blocking you?
+    validations:
+      required: true
+
+  - type: textarea
+    id: tried
+    attributes:
+      label: What have you tried?
+      description: Which docs did you check? Which commands did you run? What did you see?
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Version / commit (if relevant)
+      placeholder: "v0.1.0"

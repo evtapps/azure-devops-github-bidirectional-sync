@@ -1,0 +1,49 @@
+kind: Service
+apiVersion: v1
+metadata:
+  name: [__app.name__]
+spec:
+  selector:
+    app: [__app.name__]
+  ports:
+    - protocol: "TCP"
+      port: 80
+      targetPort: http
+  type: ClusterIP
+---
+kind: IngressRoute # HTTP → redirect to HTTPS
+apiVersion: traefik.containo.us/v1alpha1
+metadata:
+  name: [__app.name__]-route-http
+spec:
+  entryPoints:
+    - web
+  routes:
+    - match: Host(`[__ingress.host__]`)
+      kind: Rule
+      priority: 10
+      services:
+        - name: [__app.name__]
+          port: 80
+          strategy: RoundRobin
+      middlewares:
+        - name: redirect-to-https
+          namespace: traefik
+---
+kind: IngressRoute # HTTPS
+apiVersion: traefik.containo.us/v1alpha1
+metadata:
+  name: [__app.name__]-route-https
+spec:
+  entryPoints:
+    - web-secure
+  routes:
+    - match: Host(`[__ingress.host__]`)
+      kind: Rule
+      priority: 10
+      services:
+        - name: [__app.name__]
+          port: 80
+          strategy: RoundRobin
+  tls:
+    certResolver: default

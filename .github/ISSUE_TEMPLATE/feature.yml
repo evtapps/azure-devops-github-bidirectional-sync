@@ -1,0 +1,54 @@
+name: Feature request
+description: Suggest a new behavior or capability.
+title: "[feature]: "
+labels: ["enhancement", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Before opening a feature request, please check
+        [`CONTRIBUTING.md`](../../CONTRIBUTING.md) — the project is
+        intentionally narrow in scope and some categories of feature
+        (e.g. GitLab/Bitbucket integration, fork-PR support) are
+        explicitly out of scope for the public sync engine.
+
+        For anything non-trivial, please start a
+        [Discussion](https://github.com/evtapps/azure-devops-github-bidirectional-sync/discussions)
+        first.
+
+  - type: textarea
+    id: use_case
+    attributes:
+      label: Use case
+      description: What problem are you trying to solve? Who is affected?
+      placeholder: |
+        Our team needs to know when a PR has been waiting more than 24h
+        for a specific reviewer, so we can ping them on Slack.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: What would the new behavior look like? Be specific.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: What other approaches did you consider, and why did you reject them?
+
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope and impact
+      description: Which subsystems would this touch (sync_engine, clients, markers, reconciler)? Would it require a schema change, a new env var, a new external dependency?
+
+  - type: textarea
+    id: additional
+    attributes:
+      label: Additional context
+      description: Anything else — references, prior art, related issues.

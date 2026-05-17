@@ -1,0 +1,104 @@
+name: Bug report
+description: Report a defect in ado-gh-sync that you can reproduce.
+title: "[bug]: "
+labels: ["bug", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to file a bug! Please read
+        `docs/10-flaws-and-risks.md` first — your issue might already be
+        listed as a known limitation (F-NN entry).
+
+        **Do not include real secrets, tokens, or production hostnames in
+        this report.** Redact them in any log excerpt you paste.
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: One or two sentences describing what's broken.
+      placeholder: "Reconciler skips comments on PRs older than 24h."
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction steps
+      description: The smallest set of steps that reliably triggers the bug.
+      placeholder: |
+        1. Create an ADO PR with one general thread.
+        2. Wait 25 hours.
+        3. Add a new reply to the thread on the ADO side.
+        4. Observe the GitHub transcript comment — the reply is missing.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What did you expect to happen instead?
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: What actually happened? Include any error message or log line.
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Version / commit
+      description: Output of `ado-gh-sync --version` or the commit SHA you're running.
+      placeholder: "v0.1.0 (commit abcd1234)"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: deployment
+    attributes:
+      label: Deployment
+      description: How is the service running in your environment?
+      options:
+        - Docker Compose (local)
+        - Local Python (uvicorn from source)
+        - Kubernetes (single replica)
+        - Other (describe in Additional context)
+    validations:
+      required: true
+
+  - type: input
+    id: python
+    attributes:
+      label: Python version
+      placeholder: "3.12.3"
+    validations:
+      required: true
+
+  - type: input
+    id: database
+    attributes:
+      label: Database
+      description: Postgres version and host type (e.g. "Postgres 17 on Docker Compose", "Postgres 16 on Azure Flexible Server").
+      placeholder: "Postgres 17, Docker Compose"
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs
+      description: Paste the relevant log lines. **Redact secrets, tokens, and real hostnames.**
+      render: shell
+
+  - type: textarea
+    id: additional
+    attributes:
+      label: Additional context
+      description: Anything else that might help — config diffs, recent changes, screenshots.

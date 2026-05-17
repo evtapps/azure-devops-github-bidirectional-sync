@@ -1,0 +1,69 @@
+name: Dependency review
+
+# Reviews the dependency changes of every pull request and fails if the
+# diff introduces a vulnerable package or a license outside of the
+# allow-list. Complements pip-audit.yml (which scans the resolved tree on
+# push and on schedule) by catching regressions at PR time before merge.
+#
+# Powered by GitHub's first-party `actions/dependency-review-action`.
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write   # required for the inline summary comment
+
+concurrency:
+  group: dep-review-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    name: Dependency review
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: github.event_name == 'pull_request'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Review dependency changes
+        uses: actions/dependency-review-action@v4
+        with:
+          # Fail the build if a moderate-or-higher CVE is introduced.
+          # `low` is too noisy for v0.x; tighten when triage capacity allows.
+          fail-on-severity: moderate
+
+          # License policy: explicitly deny copyleft + non-commercial.
+          # Everything else (MIT, Apache-2.0, BSD-*, ISC, MPL-2.0, LGPL-3.0,
+          # Python-2.0, PSF-2.0, 0BSD, Unlicense) is allowed by default.
+          deny-licenses: >-
+            GPL-2.0-only,
+            GPL-2.0-or-later,
+            GPL-3.0-only,
+            GPL-3.0-or-later,
+            AGPL-1.0-only,
+            AGPL-1.0-or-later,
+            AGPL-3.0-only,
+            AGPL-3.0-or-later,
+            SSPL-1.0,
+            BUSL-1.1,
+            CC-BY-NC-1.0,
+            CC-BY-NC-2.0,
+            CC-BY-NC-2.5,
+            CC-BY-NC-3.0,
+            CC-BY-NC-4.0,
+            CC-BY-NC-SA-4.0
+
+          # Post a concise summary as a PR comment only when the check
+          # fails — keeps clean PRs uncluttered.
+          comment-summary-in-pr: on-failure
+
+          # Allow GHSA references (default behaviour); fail-on-scopes
+          # covers runtime + development dependencies.
+          fail-on-scopes: runtime, development
